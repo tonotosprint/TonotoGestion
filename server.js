@@ -143,7 +143,9 @@ db.exec(`
     id INTEGER PRIMARY KEY,
     transfer_id INTEGER NOT NULL REFERENCES stock_transfers(id) ON DELETE CASCADE,
     product_id INTEGER NOT NULL REFERENCES products(id),
-    quantity_milli INTEGER NOT NULL CHECK (quantity_milli > 0)
+    quantity_milli INTEGER NOT NULL CHECK (quantity_milli > 0),
+    destination_stock_added_milli INTEGER,
+    destination_debt_paid_milli INTEGER
   );
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY,
@@ -180,7 +182,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS transaction_payments (
     id INTEGER PRIMARY KEY,
     transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-    method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other')),
+    method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other', 'qr')),
     amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
     UNIQUE (transaction_id, method)
   );
@@ -190,7 +192,7 @@ db.exec(`
     company_id INTEGER NOT NULL REFERENCES companies(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
     cash_session_id INTEGER REFERENCES cash_register_sessions(id),
-    method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other')),
+    method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other', 'qr')),
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
@@ -226,6 +228,8 @@ db.exec(`
     point_of_sale TEXT NOT NULL DEFAULT '0001',
     receipt_title TEXT NOT NULL DEFAULT 'RECIBO',
     receipt_format TEXT NOT NULL DEFAULT 'a4' CHECK (receipt_format IN ('a4', 'ticket')),
+    receipt_ticket_width INTEGER NOT NULL DEFAULT 80 CHECK (receipt_ticket_width IN (58, 80)),
+    receipt_ticket_length TEXT NOT NULL DEFAULT 'long' CHECK (receipt_ticket_length IN ('short', 'long')),
     logo_data_uri TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS recipes (
@@ -349,7 +353,7 @@ db.exec(`
     company_id INTEGER NOT NULL REFERENCES companies(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
     kind TEXT NOT NULL CHECK (kind IN ('in', 'out')),
-    method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other')),
+    method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other', 'qr')),
     amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
     description TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -378,6 +382,63 @@ function ensureColumn(table, column, definition) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
+
+function migrateQrPaymentMethods() {
+  const tables = [
+    {
+      name: "transaction_payments",
+      definition: `id INTEGER PRIMARY KEY,
+        transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+        method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other', 'qr')),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+        UNIQUE (transaction_id, method)`
+    },
+    {
+      name: "customer_account_payments",
+      definition: `id INTEGER PRIMARY KEY,
+        transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+        company_id INTEGER NOT NULL REFERENCES companies(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        cash_session_id INTEGER REFERENCES cash_register_sessions(id),
+        method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other', 'qr')),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP`
+    },
+    {
+      name: "cash_register_movements",
+      definition: `id INTEGER PRIMARY KEY,
+        session_id INTEGER NOT NULL REFERENCES cash_register_sessions(id) ON DELETE CASCADE,
+        company_id INTEGER NOT NULL REFERENCES companies(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        kind TEXT NOT NULL CHECK (kind IN ('in', 'out')),
+        method TEXT NOT NULL CHECK (method IN ('cash', 'debit', 'credit', 'transfer', 'other', 'qr')),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        description TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP`
+    }
+  ];
+  const needsMigration = tables.some(({ name }) => {
+    const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+    return schema && !schema.sql.includes("'qr'");
+  });
+  if (!needsMigration) return;
+  beginTransaction(() => {
+    db.exec("PRAGMA defer_foreign_keys = ON");
+    for (const { name, definition } of tables) {
+      const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+      if (!schema || schema.sql.includes("'qr'")) continue;
+      const temporary = `${name}_with_qr`;
+      const columns = db.prepare(`PRAGMA table_info(${name})`).all().map(({ name: column }) => column);
+      db.exec(`CREATE TABLE ${temporary} (${definition})`);
+      const quotedColumns = columns.map((column) => `"${column}"`).join(", ");
+      db.exec(`INSERT INTO ${temporary} (${quotedColumns}) SELECT ${quotedColumns} FROM ${name}`);
+      db.exec(`DROP TABLE ${name}`);
+      db.exec(`ALTER TABLE ${temporary} RENAME TO ${name}`);
+    }
+  });
+}
+
+migrateQrPaymentMethods();
 
   function writeAudit(user, action, entity, entityId = "", details = "") {
     db.prepare(`
@@ -555,8 +616,10 @@ function ensureColumn(table, column, definition) {
         const optionalTransactionColumns = ["sale_mode", "salesperson_user_id", "salesperson_name", "branch_id"];
         const optionalSalesOrderColumns = ["created_by_name", "branch_id"];
         const optionalQuoteColumns = ["created_by_name", "branch_id"];
-        const optionalReceiptColumns = ["receipt_format"];
+        const optionalReceiptColumns = ["receipt_format", "receipt_ticket_width", "receipt_ticket_length"];
         const optionalCashColumns = ["opening_note", "closing_note", "closing_difference_cents", "branch_id"];
+        const optionalTransferColumns = ["reversed_at", "reversed_by_user_id"];
+        const optionalTransferItemColumns = ["destination_stock_added_milli", "destination_debt_paid_milli"];
         if (expected.some((column) => !available.includes(column) &&
           !(table === "products" && optionalProductColumns.includes(column)) &&
           !(table === "companies" && optionalCompanyColumns.includes(column)) &&
@@ -566,6 +629,8 @@ function ensureColumn(table, column, definition) {
           !(table === "cash_register_sessions" && optionalCashColumns.includes(column)) &&
           !(table === "sales_orders" && optionalSalesOrderColumns.includes(column)) &&
           !(table === "quotes" && optionalQuoteColumns.includes(column)) &&
+          !(table === "stock_transfers" && optionalTransferColumns.includes(column)) &&
+          !(table === "stock_transfer_items" && optionalTransferItemColumns.includes(column)) &&
           !(table === "transaction_items" && column === "price_tier"))) {
           throw Object.assign(new Error("La copia no contiene todas las columnas necesarias para esta versión."), { status: 400 });
         }
@@ -812,6 +877,10 @@ ensureColumn("products", "price3_cents", "INTEGER NOT NULL DEFAULT 0 CHECK (pric
 if (!productPriceColumns.has("price2_cents")) db.exec("UPDATE products SET price2_cents = price_cents");
 if (!productPriceColumns.has("price3_cents")) db.exec("UPDATE products SET price3_cents = price_cents");
 ensureColumn("products", "stock_debt_milli", "INTEGER NOT NULL DEFAULT 0 CHECK (stock_debt_milli >= 0)");
+ensureColumn("stock_transfers", "reversed_at", "TEXT");
+ensureColumn("stock_transfers", "reversed_by_user_id", "INTEGER REFERENCES users(id)");
+ensureColumn("stock_transfer_items", "destination_stock_added_milli", "INTEGER");
+ensureColumn("stock_transfer_items", "destination_debt_paid_milli", "INTEGER");
 db.exec(`
   INSERT OR IGNORE INTO branch_stock (branch_id, product_id, stock_milli, stock_debt_milli, minimum_stock_milli)
   SELECT branches.id, products.id, products.stock_milli, products.stock_debt_milli, products.minimum_stock_milli
@@ -893,6 +962,8 @@ db.exec(`
   GROUP BY companies.id
 `);
 ensureColumn("company_receipt_settings", "receipt_format", "TEXT NOT NULL DEFAULT 'a4'");
+ensureColumn("company_receipt_settings", "receipt_ticket_width", "INTEGER NOT NULL DEFAULT 80 CHECK (receipt_ticket_width IN (58, 80))");
+ensureColumn("company_receipt_settings", "receipt_ticket_length", "TEXT NOT NULL DEFAULT 'long' CHECK (receipt_ticket_length IN ('short', 'long'))");
 ensureColumn("transactions", "salesperson_user_id", "INTEGER");
 ensureColumn("transactions", "salesperson_name", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("sales_orders", "created_by_name", "TEXT NOT NULL DEFAULT ''");
@@ -1659,10 +1730,8 @@ function formatReceiptDate(value) {
   const date = new Date(`${value.replace(" ", "T")}Z`);
   return new Intl.DateTimeFormat("es-AR", {
     day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
+    month: "2-digit",
+    year: "2-digit"
   }).format(date);
 }
 
@@ -1680,6 +1749,7 @@ function receiptHtml(transaction, settings) {
     debit: "Tarjeta de débito",
     credit: "Tarjeta de crédito",
     transfer: "Transferencia",
+    qr: "QR",
     other: "Otro medio"
   };
   const receiptItemDetails = transactionItems(transaction.id);
@@ -1703,10 +1773,11 @@ function receiptHtml(transaction, settings) {
     ? `<img class="seller-logo" src="${escapeHtml(settings.logo_data_uri)}" alt="Logo de ${escapeHtml(settings.business_name)}">`
     : "";
   const sellerLines = [
-    `RAZÓN SOCIAL: ${settings.legal_name || settings.business_name}`,
+    settings.legal_name && settings.legal_name !== settings.business_name && `RAZÓN SOCIAL: ${settings.legal_name}`,
     settings.address && `DOMICILIO: ${settings.address}`,
     settings.vat_condition && `CONDICIÓN FRENTE AL IVA: ${settings.vat_condition}`,
     settings.tax_id && `CUIT: ${settings.tax_id}`,
+    settings.gross_income && `INGRESOS BRUTOS: ${settings.gross_income}`,
     settings.email && `MAIL: ${settings.email}`,
     settings.phone && `TEL.: ${settings.phone}`,
     settings.activity_start && `INICIO DE ACTIVIDADES: ${settings.activity_start}`
@@ -1725,7 +1796,9 @@ function receiptHtml(transaction, settings) {
       <title>Comprobante ${escapeHtml(transaction.number)}</title>
       <link rel="stylesheet" href="/receipt.css">
       <script src="/receipt.js" defer></script>
-    </head><body><main class="receipt ${settings.receipt_format === "ticket" ? "receipt-ticket" : "receipt-a4"}">
+    </head><body><main class="receipt ${settings.receipt_format === "ticket"
+      ? `receipt-ticket receipt-ticket-${settings.receipt_ticket_width === 58 ? 58 : 80} receipt-ticket-${settings.receipt_ticket_length === "short" ? "short" : "long"}`
+      : "receipt-a4"}">
       <div class="receipt-copy">ORIGINAL</div>
       <header class="receipt-header">
         <div class="seller">
@@ -1737,15 +1810,10 @@ function receiptHtml(transaction, settings) {
           <div class="receipt-meta">
             <div>PUNTO DE VENTA: ${escapeHtml(settings.point_of_sale)} &nbsp; COMP. NÚMERO: ${escapeHtml(transaction.number.split("-").pop())}</div>
             <div>FECHA DE EMISIÓN: ${escapeHtml(issueDate)}</div>
-            <div>CUIT: ${escapeHtml(settings.tax_id)}</div>
-            <div>INGRESOS BRUTOS: ${escapeHtml(settings.gross_income)}</div>
-            <div>FECHA DE INICIO DE ACTIVIDADES: ${escapeHtml(settings.activity_start || "—")}</div>
             ${transaction.salesperson_name ? `<div>ATENDIÓ: ${escapeHtml(transaction.salesperson_name)}</div>` : ""}
           </div>
         </div>
       </header>
-      <div class="billing-period"><span>PERÍODO FACTURADO DESDE: ${escapeHtml(issueDate.split(" a las ")[0])}</span>
-        <span>HASTA: ${escapeHtml(issueDate.split(" a las ")[0])}</span><span>FECHA DE VENCIMIENTO: Contado</span></div>
       <section class="customer-data">${customerLines}</section>
       <table><thead><tr><th>CÓDIGO</th><th>PRODUCTO</th><th>CANTIDAD</th><th>VAL. UNIT.</th><th>DESCUENTO</th><th>SUBTOTAL</th></tr></thead><tbody>${items}</tbody></table>
       <div class="receipt-bottom"><div class="fiscal-notice">COMPROBANTE INTERNO · NO VÁLIDO COMO FACTURA NI COMPROBANTE FISCAL</div>
@@ -2189,10 +2257,10 @@ function createTransaction(user, body, kind, options = {}) {
     if (!Number.isSafeInteger(totalCents)) {
       throw Object.assign(new Error("El importe total excede el límite permitido."), { status: 400 });
     }
-    const allowedPaymentMethods = new Set(["cash", "debit", "credit", "transfer", "other"]);
+    const allowedPaymentMethods = new Set(["cash", "debit", "credit", "transfer", "other", "qr"]);
     const submittedPayments = body.payments ?? [];
     if (!Array.isArray(submittedPayments) || submittedPayments.length > allowedPaymentMethods.size) {
-      throw Object.assign(new Error("Seleccioná hasta cinco medios de pago."), { status: 400 });
+      throw Object.assign(new Error("Seleccioná hasta seis medios de pago."), { status: 400 });
     }
     const paymentMethods = new Set();
     const payments = submittedPayments.map((payment) => {
@@ -2343,7 +2411,7 @@ function listRecipes(companyId) {
 
 function validateRecipeComponents(body) {
   if (!Array.isArray(body.components) || body.components.length < 2 || body.components.length > 50) {
-    throw Object.assign(new Error("Una receta debe combinar entre 2 y 50 productos."), { status: 400 });
+    throw Object.assign(new Error("Una combinación debe incluir entre 2 y 50 productos."), { status: 400 });
   }
   const ids = new Set();
   return body.components.map((component) => {
@@ -2959,16 +3027,112 @@ async function handleApi(request, response, url) {
     const transfers = db.prepare(`
       SELECT transfers.id, transfers.status, transfers.created_at AS createdAt,
         source.name AS fromBranch, destination.name AS toBranch,
-        users.display_name AS createdBy, COUNT(items.id) AS itemCount
+        users.display_name AS createdBy,
+        COUNT(items.id) AS itemCount
       FROM stock_transfers transfers
       JOIN branches source ON source.id = transfers.from_branch_id
       JOIN branches destination ON destination.id = transfers.to_branch_id
       JOIN users ON users.id = transfers.user_id
       LEFT JOIN stock_transfer_items items ON items.transfer_id = transfers.id
-      WHERE transfers.company_id = ?
+      WHERE transfers.company_id = ? AND transfers.reversed_at IS NULL
       GROUP BY transfers.id ORDER BY transfers.id DESC LIMIT 100
     `).all(user.company_id);
     return sendJson(response, 200, { transfers });
+  }
+
+  const transferMatch = pathname.match(/^\/api\/branches\/transfers\/(\d+)$/);
+  if (request.method === "DELETE" && transferMatch) {
+    requireRoles(user, "admin", "manager");
+    const transferId = Number(transferMatch[1]);
+    const transfer = beginTransaction(() => {
+      const currentTransfer = db.prepare(`
+        SELECT id, from_branch_id AS fromBranchId, to_branch_id AS toBranchId,
+          reversed_at AS reversedAt
+        FROM stock_transfers WHERE id = ? AND company_id = ?
+      `).get(transferId, user.company_id);
+      if (!currentTransfer) {
+        throw Object.assign(new Error("No se encontró esa transferencia."), { status: 404 });
+      }
+      if (currentTransfer.reversedAt) {
+        throw Object.assign(new Error("La transferencia ya fue anulada."), { status: 409 });
+      }
+      const items = db.prepare(`
+        SELECT product_id AS productId, quantity_milli AS quantityMilli,
+          destination_stock_added_milli AS destinationStockAddedMilli,
+          destination_debt_paid_milli AS destinationDebtPaidMilli
+        FROM stock_transfer_items WHERE transfer_id = ?
+      `).all(transferId);
+      if (!items.length) {
+        throw Object.assign(new Error("La transferencia no tiene productos para devolver."), { status: 409 });
+      }
+      const reversals = items.map((item) => {
+        const source = db.prepare(`
+          SELECT stock_milli AS stock, stock_debt_milli AS debt
+          FROM branch_stock WHERE branch_id = ? AND product_id = ?
+        `).get(currentTransfer.fromBranchId, item.productId);
+        const destination = db.prepare(`
+          SELECT stock_milli AS stock, stock_debt_milli AS debt
+          FROM branch_stock WHERE branch_id = ? AND product_id = ?
+        `).get(currentTransfer.toBranchId, item.productId);
+        if (!source || !destination) {
+          throw Object.assign(new Error("No se puede anular la transferencia porque falta el stock de una sucursal."), { status: 409 });
+        }
+
+        const hasRecordedDestinationEffect =
+          Number.isSafeInteger(item.destinationStockAddedMilli) &&
+          Number.isSafeInteger(item.destinationDebtPaidMilli);
+        const destinationStockAddedMilli = hasRecordedDestinationEffect
+          ? item.destinationStockAddedMilli
+          : item.quantityMilli;
+        const destinationDebtPaidMilli = hasRecordedDestinationEffect
+          ? item.destinationDebtPaidMilli
+          : 0;
+        if (destinationStockAddedMilli < 0 || destinationDebtPaidMilli < 0 ||
+            destinationStockAddedMilli + destinationDebtPaidMilli !== item.quantityMilli) {
+          throw Object.assign(new Error("No se puede revertir el stock de esta transferencia por datos incompletos."), { status: 409 });
+        }
+        if (!hasRecordedDestinationEffect && (destination.debt !== 0 || destination.stock < item.quantityMilli)) {
+          throw Object.assign(new Error("No se puede anular esta transferencia antigua con seguridad: verificá el stock de destino y realizá un ajuste manual si hace falta."), { status: 409 });
+        }
+        if (destination.stock < destinationStockAddedMilli) {
+          throw Object.assign(new Error("No se puede anular la transferencia: el destino ya consumió parte del stock recibido."), { status: 409 });
+        }
+        const sourceStock = source.stock + item.quantityMilli;
+        const destinationDebt = destination.debt + destinationDebtPaidMilli;
+        if (!Number.isSafeInteger(sourceStock) || !Number.isSafeInteger(destinationDebt)) {
+          throw Object.assign(new Error("La devolución excede el límite permitido de inventario."), { status: 409 });
+        }
+        return {
+          productId: item.productId,
+          sourceStock,
+          sourceDebt: source.debt,
+          destinationStock: destination.stock - destinationStockAddedMilli,
+          destinationDebt
+        };
+      });
+
+      for (const reversal of reversals) {
+        db.prepare(`
+          UPDATE branch_stock SET stock_milli = ?, stock_debt_milli = ?
+          WHERE branch_id = ? AND product_id = ?
+        `).run(reversal.sourceStock, reversal.sourceDebt, currentTransfer.fromBranchId, reversal.productId);
+        db.prepare(`
+          UPDATE branch_stock SET stock_milli = ?, stock_debt_milli = ?
+          WHERE branch_id = ? AND product_id = ?
+        `).run(reversal.destinationStock, reversal.destinationDebt, currentTransfer.toBranchId, reversal.productId);
+      }
+      const result = db.prepare(`
+        UPDATE stock_transfers SET reversed_at = CURRENT_TIMESTAMP, reversed_by_user_id = ?
+        WHERE id = ? AND company_id = ? AND reversed_at IS NULL
+      `).run(user.id, transferId, user.company_id);
+      if (Number(result.changes) !== 1) {
+        throw Object.assign(new Error("La transferencia ya no está disponible para anular."), { status: 409 });
+      }
+      return { id: transferId, itemCount: items.length };
+    });
+    writeAudit(user, "reverse", "stock-transfer", transfer.id, `${transfer.itemCount} productos; stock devuelto al origen`);
+    enqueueFirebaseSync(user.company_id);
+    return sendJson(response, 200, { ok: true, transferId });
   }
 
   if (pathname === "/api/branches/transfers" && request.method === "POST") {
@@ -3020,12 +3184,22 @@ async function handleApi(request, response, url) {
         VALUES (?, ?, ?, ?)
       `).run(user.company_id, fromBranchId, toBranchId, user.id).lastInsertRowid);
       const addItem = db.prepare(
-        "INSERT INTO stock_transfer_items (transfer_id, product_id, quantity_milli) VALUES (?, ?, ?)"
+        `INSERT INTO stock_transfer_items (
+          transfer_id, product_id, quantity_milli,
+          destination_stock_added_milli, destination_debt_paid_milli
+        ) VALUES (?, ?, ?, ?, ?)`
       );
       for (const item of items) {
+        initializeBranchStock(toBranchId, item.productId);
+        const destinationStock = db.prepare(`
+          SELECT stock_milli, stock_debt_milli FROM branch_stock
+          WHERE branch_id = ? AND product_id = ?
+        `).get(toBranchId, item.productId);
+        const destinationDebtPaidMilli = Math.min(destinationStock.stock_debt_milli, item.quantityMilli);
+        const destinationStockAddedMilli = item.quantityMilli - destinationDebtPaidMilli;
         applyStockMovement(user.company_id, fromBranchId, item.productId, item.quantityMilli, "sale");
         applyStockMovement(user.company_id, toBranchId, item.productId, item.quantityMilli, "purchase");
-        addItem.run(id, item.productId, item.quantityMilli);
+        addItem.run(id, item.productId, item.quantityMilli, destinationStockAddedMilli, destinationDebtPaidMilli);
       }
       return id;
     });
@@ -3208,7 +3382,7 @@ async function handleApi(request, response, url) {
   if (request.method === "POST" && accountPaymentMatch) {
     requireRoles(user, "admin", "manager", "cashier");
     const body = await requestBody(request);
-    const allowedMethods = new Set(["cash", "debit", "credit", "transfer", "other"]);
+    const allowedMethods = new Set(["cash", "debit", "credit", "transfer", "other", "qr"]);
     if (!allowedMethods.has(body.method)) throw Object.assign(new Error("Elegí un medio de pago válido."), { status: 400 });
     const amountCents = decimalUnits(body.amount, 2, "el importe del cobro", { allowZero: false });
     const transactionId = Number(accountPaymentMatch[1]);
@@ -3336,7 +3510,7 @@ async function handleApi(request, response, url) {
   if (pathname === "/api/cash-register/movements" && request.method === "POST") {
     requireRoles(user, "admin", "manager", "cashier");
     const body = await requestBody(request);
-    if (!["in", "out"].includes(body.kind) || !new Set(["cash", "debit", "credit", "transfer", "other"]).has(body.method)) {
+    if (!["in", "out"].includes(body.kind) || !new Set(["cash", "debit", "credit", "transfer", "other", "qr"]).has(body.method)) {
       throw Object.assign(new Error("El tipo o el medio del movimiento no es válido."), { status: 400 });
     }
     const amount = decimalUnits(body.amount, 2, "el importe", { allowZero: false });
@@ -3683,6 +3857,8 @@ async function handleApi(request, response, url) {
       point_of_sale: optionalText(body.pointOfSale, 5) || "0001",
       receipt_title: requiredText(body.receiptTitle, "el título del comprobante", 40),
       receipt_format: body.receiptFormat === "ticket" ? "ticket" : "a4",
+      receipt_ticket_width: Number(body.receiptTicketWidth) === 58 ? 58 : 80,
+      receipt_ticket_length: body.receiptTicketLength === "short" ? "short" : "long",
       logo_data_uri: optionalText(body.logoDataUri, 180 * 1024)
     };
     if (!/^\d{1,5}$/.test(settings.point_of_sale)) {
@@ -3694,19 +3870,22 @@ async function handleApi(request, response, url) {
     db.prepare(`
       INSERT INTO company_receipt_settings (
         company_id, business_name, legal_name, address, tax_id, gross_income, vat_condition, email, phone, activity_start,
-        point_of_sale, receipt_title, receipt_format, logo_data_uri
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        point_of_sale, receipt_title, receipt_format, receipt_ticket_width, receipt_ticket_length, logo_data_uri
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (company_id) DO UPDATE SET
         business_name = excluded.business_name, legal_name = excluded.legal_name, address = excluded.address, tax_id = excluded.tax_id,
         gross_income = excluded.gross_income,
         vat_condition = excluded.vat_condition, email = excluded.email, phone = excluded.phone,
         activity_start = excluded.activity_start, point_of_sale = excluded.point_of_sale,
         receipt_title = excluded.receipt_title, receipt_format = excluded.receipt_format,
+        receipt_ticket_width = excluded.receipt_ticket_width,
+        receipt_ticket_length = excluded.receipt_ticket_length,
         logo_data_uri = excluded.logo_data_uri
     `).run(
       user.company_id, settings.business_name, settings.legal_name || settings.business_name, settings.address, settings.tax_id, settings.gross_income, settings.vat_condition,
       settings.email, settings.phone, settings.activity_start, settings.point_of_sale,
-      settings.receipt_title, settings.receipt_format, settings.logo_data_uri
+      settings.receipt_title, settings.receipt_format, settings.receipt_ticket_width,
+      settings.receipt_ticket_length, settings.logo_data_uri
     );
     writeAudit(user, "update", "receipt-settings", user.company_id, "Datos del comprobante actualizados");
     return sendJson(response, 200, { settings: receiptSettings(user.company_id) });
@@ -3722,9 +3901,9 @@ async function handleApi(request, response, url) {
     const deleted = db.prepare("DELETE FROM recipes WHERE id = ? AND company_id = ?")
       .run(Number(recipeMatch[1]), user.company_id);
     if (Number(deleted.changes) !== 1) {
-      return sendJson(response, 404, { error: "No se encontró esa receta." });
+      return sendJson(response, 404, { error: "No se encontró esa combinación." });
     }
-    writeAudit(user, "delete", "recipe", recipeMatch[1], "Receta eliminada");
+    writeAudit(user, "delete", "recipe", recipeMatch[1], "Combinación eliminada");
     return sendJson(response, 200, { ok: true });
   }
 
@@ -3750,7 +3929,7 @@ async function handleApi(request, response, url) {
         }
       : null;
     if (!productData && (!Number.isSafeInteger(body.productId) || body.productId < 1)) {
-      throw Object.assign(new Error("Elegí el producto que se preparará con esta receta."), { status: 400 });
+      throw Object.assign(new Error("Elegí el producto que se preparará con esta combinación."), { status: 400 });
     }
     if (productData && body.productId !== undefined) {
       throw Object.assign(new Error("Indicá un producto existente o los datos de un producto nuevo, no ambos."), { status: 400 });
@@ -3784,7 +3963,7 @@ async function handleApi(request, response, url) {
       }
       const ingredientIds = components.map((component) => component.productId);
       if (ingredientIds.includes(targetProductId)) {
-        throw Object.assign(new Error("Un producto no puede ser ingrediente de su propia receta."), { status: 400 });
+        throw Object.assign(new Error("Un producto no puede ser ingrediente de su propia combinación."), { status: 400 });
       }
       const placeholders = ingredientIds.map(() => "?").join(",");
       const activeIngredients = db.prepare(`
@@ -3806,22 +3985,22 @@ async function handleApi(request, response, url) {
           AND recipes.id != COALESCE(?, -1)
       `).get(user.company_id, targetProductId, recipeId);
       if (usedAsIngredient) {
-        throw Object.assign(new Error("No se puede convertir en receta un producto que ya se usa como ingrediente."), { status: 400 });
+        throw Object.assign(new Error("No se puede convertir en combinación un producto que ya se usa como ingrediente."), { status: 400 });
       }
       if (recipeId) {
         const existing = db.prepare("SELECT id FROM recipes WHERE id = ? AND company_id = ?")
           .get(recipeId, user.company_id);
-        if (!existing) throw Object.assign(new Error("No se encontró esa receta."), { status: 404 });
+        if (!existing) throw Object.assign(new Error("No se encontró esa combinación."), { status: 404 });
         const duplicate = db.prepare(
           "SELECT id FROM recipes WHERE company_id = ? AND product_id = ? AND id != ?"
         ).get(user.company_id, targetProductId, recipeId);
-        if (duplicate) throw Object.assign(new Error("Ese producto ya tiene una receta."), { status: 409 });
+        if (duplicate) throw Object.assign(new Error("Ese producto ya tiene una combinación."), { status: 409 });
         db.prepare("UPDATE recipes SET product_id = ? WHERE id = ?").run(targetProductId, recipeId);
         db.prepare("DELETE FROM recipe_components WHERE recipe_id = ?").run(recipeId);
       } else {
         const existing = db.prepare("SELECT id FROM recipes WHERE company_id = ? AND product_id = ?")
           .get(user.company_id, targetProductId);
-        if (existing) throw Object.assign(new Error("Ese producto ya tiene una receta."), { status: 409 });
+        if (existing) throw Object.assign(new Error("Ese producto ya tiene una combinación."), { status: 409 });
       }
       const id = recipeId || Number(db.prepare(
         "INSERT INTO recipes (company_id, product_id) VALUES (?, ?)"

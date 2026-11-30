@@ -1,4 +1,4 @@
-const CACHE_NAME = "tonotos-shell-v18";
+const CACHE_NAME = "tonotos-shell-v24";
 const APP_FILES = [
   "/",
   "/index.html",

@@ -18,6 +18,14 @@ test("la búsqueda de productos ignora tildes y puntuación", () => {
   assert.equal(normalizeProductSearch("impresión, digital"), normalizeProductSearch("impresion digital"));
 });
 
+test("la búsqueda prioriza códigos exactos y exige que coincidan todos los términos", () => {
+  const rank = normalizeProductSearch.rankProductSearch;
+  const product = { name: "Café molido", sku: "CAFE-01", barcode: "77912345", category: "Almacén" };
+  assert.equal(rank(product, "77912345"), 0);
+  assert.equal(rank(product, "cafe molido"), 1);
+  assert.equal(rank(product, "cafe detergente"), Infinity);
+});
+
 test("online verification records client connectivity without a server-side Firestore write", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "gestion-online-verification-"));
   const port = await unusedPort();
@@ -144,6 +152,13 @@ test("separates stock and sales by branch and restricts user access", async () =
     });
     assert.equal(productResponse.status, 201);
     const product = (await productResponse.json()).product;
+    const secondProductResponse = await request("/api/products", {
+      method: "POST",
+      cookie,
+      body: { sku: "BR-002", name: "Segundo producto por sucursal", price: "50", stock: "5" }
+    });
+    assert.equal(secondProductResponse.status, 201);
+    const secondProduct = (await secondProductResponse.json()).product;
 
     response = await request("/api/branches", {
       method: "POST", cookie, body: { name: "Sucursal Norte" }
@@ -156,24 +171,68 @@ test("separates stock and sales by branch and restricts user access", async () =
       body: {
         fromBranchId: mainBranch,
         toBranchId: branchId,
-        items: [{ productId: product.id, quantity: "3" }]
+        items: [
+          { productId: product.id, quantity: "3" },
+          { productId: secondProduct.id, quantity: "2" }
+        ]
       }
     });
-    assert.equal(response.status, 201, JSON.stringify(await response.json()));
+    assert.equal(response.status, 201);
+    let activeTransferId = (await response.json()).transferId;
 
+    response = await request(`/api/branches/transfers/${activeTransferId}`, {
+      method: "DELETE", cookie
+    });
+    assert.equal(response.status, 200, JSON.stringify(await response.json()));
     const branchHeaders = { "X-Branch-Id": String(branchId) };
+    const stockAfterCancellation = (await (await request("/api/products", {
+      cookie, headers: branchHeaders
+    })).json()).products;
+    assert.equal(stockAfterCancellation.find((item) => item.id === product.id).stock, 0);
+    assert.equal(stockAfterCancellation.find((item) => item.id === secondProduct.id).stock, 0);
+    const mainStockAfterCancellation = (await (await request("/api/products", {
+      cookie, headers: { "X-Branch-Id": String(mainBranch) }
+    })).json()).products;
+    assert.equal(mainStockAfterCancellation.find((item) => item.id === product.id).stock, 8);
+    assert.equal(mainStockAfterCancellation.find((item) => item.id === secondProduct.id).stock, 5);
+    response = await request(`/api/branches/transfers/${activeTransferId}`, {
+      method: "DELETE", cookie
+    });
+    assert.equal(response.status, 409);
+    const transferHistory = (await (await request("/api/branches/transfers", { cookie })).json()).transfers;
+    assert.equal(transferHistory.some((transfer) => transfer.id === activeTransferId), false);
+
     response = await request("/api/branches/transfers", {
       method: "POST",
       cookie,
       body: {
         fromBranchId: mainBranch,
         toBranchId: branchId,
-        items: [{ productId: product.id, quantity: "6" }]
+        items: [
+          { productId: product.id, quantity: "3" },
+          { productId: secondProduct.id, quantity: "2" }
+        ]
+      }
+    });
+    assert.equal(response.status, 201);
+    activeTransferId = (await response.json()).transferId;
+
+    response = await request("/api/branches/transfers", {
+      method: "POST",
+      cookie,
+      body: {
+        fromBranchId: mainBranch,
+        toBranchId: branchId,
+        items: [
+          { productId: product.id, quantity: "1" },
+          { productId: secondProduct.id, quantity: "6" }
+        ]
       }
     });
     assert.equal(response.status, 409);
     const branchProducts = (await (await request("/api/products", { cookie, headers: branchHeaders })).json()).products;
     assert.equal(branchProducts.find((item) => item.id === product.id).stock, 3);
+    assert.equal(branchProducts.find((item) => item.id === secondProduct.id).stock, 2);
     response = await request("/api/sales", {
       method: "POST",
       cookie,
@@ -198,6 +257,15 @@ test("separates stock and sales by branch and restricts user access", async () =
     assert.equal(mainProducts.find((item) => item.id === product.id).stock, 5);
     assert.equal((await (await request("/api/products", { cookie, headers: branchHeaders })).json())
       .products.find((item) => item.id === product.id).stock, 2);
+    response = await request(`/api/branches/transfers/${activeTransferId}`, {
+      method: "DELETE", cookie
+    });
+    assert.equal(response.status, 409);
+    const stockAfterRejectedCancellation = (await (await request("/api/products", {
+      cookie, headers: branchHeaders
+    })).json()).products;
+    assert.equal(stockAfterRejectedCancellation.find((item) => item.id === product.id).stock, 2);
+    assert.equal(stockAfterRejectedCancellation.find((item) => item.id === secondProduct.id).stock, 2);
 
     response = await request("/api/admin/users", {
       method: "POST",
@@ -220,6 +288,9 @@ test("separates stock and sales by branch and restricts user access", async () =
     assert.equal((await request("/api/products", {
       cookie: cashierCookie,
       headers: { "X-Branch-Id": String(mainBranch) }
+    })).status, 403);
+    assert.equal((await request(`/api/branches/transfers/${activeTransferId}`, {
+      method: "DELETE", cookie: cashierCookie
     })).status, 403);
   } finally {
     if (child.exitCode === null) {
@@ -423,7 +494,11 @@ test("el ciclo de configuración, autenticación, stock y movimientos funciona",
       method: "POST", cookie,
       body: {
         items: [{ productId: coffee.id, quantity: "1" }, { productId: yerba.id, quantity: "9" }],
-        payments: [{ method: "cash", amount: "1000" }, { method: "transfer", amount: "5751" }]
+        payments: [
+          { method: "cash", amount: "1000" },
+          { method: "transfer", amount: "5000" },
+          { method: "qr", amount: "751" }
+        ]
       }
     });
     assert.equal(response.status, 201);
@@ -433,7 +508,8 @@ test("el ciclo de configuración, autenticación, stock y movimientos funciona",
     assert.equal(sale.total, 6751);
     assert.deepEqual(sale.payments, [
       { method: "cash", amount: 1000 },
-      { method: "transfer", amount: 5751 }
+      { method: "transfer", amount: 5000 },
+      { method: "qr", amount: 751 }
     ]);
     response = await request(`/receipts/${sale.id}`, { cookie });
     assert.equal(response.status, 200);
@@ -443,6 +519,7 @@ test("el ciclo de configuración, autenticación, stock y movimientos funciona",
     assert.match(receipt, /NO VÁLIDO COMO FACTURA NI COMPROBANTE FISCAL/);
     assert.match(receipt, /Artículo|Café/);
     assert.match(receipt, /Transferencia/);
+    assert.match(receipt, /QR/);
     assert.doesNotMatch(receipt, /logo-tonotos\.png/);
     assert.match(receipt, /print-receipt/);
     response = await request(`/receipts/${sale.id}`);
@@ -540,7 +617,8 @@ test("el ciclo de configuración, autenticación, stock y movimientos funciona",
     assert.deepEqual(salesBeforeDelete.transactions[0].payments, [{ method: "credit", amount: 810.9 }]);
     assert.deepEqual(salesBeforeDelete.transactions[1].payments, [
       { method: "cash", amount: 1000 },
-      { method: "transfer", amount: 5751 }
+      { method: "qr", amount: 751 },
+      { method: "transfer", amount: 5000 }
     ]);
     assert.equal(salesBeforeDelete.transactions[0].items[0].discountPercent, 10);
     assert.equal(salesBeforeDelete.transactions[0].items[0].discount, 90.1);
@@ -933,12 +1011,15 @@ test("el ciclo de configuración, autenticación, stock y movimientos funciona",
       method: "PUT", cookie: restoredCookie,
       body: {
         businessName: "Empresa de prueba", pointOfSale: "0001", receiptTitle: "RECIBO",
-        receiptFormat: "ticket"
+        receiptFormat: "ticket", receiptTicketWidth: "58", receiptTicketLength: "short"
       }
     });
     assert.equal(response.status, 200);
     response = await request(`/receipts/${depositSale.id}`, { cookie: restoredCookie });
-    assert.match(await response.text(), /class="receipt receipt-ticket"/);
+    const ticketReceipt = await response.text();
+    assert.match(ticketReceipt, /class="receipt receipt-ticket receipt-ticket-58 receipt-ticket-short"/);
+    assert.doesNotMatch(ticketReceipt, /PERÍODO FACTURADO/);
+    assert.match(ticketReceipt, /FECHA DE EMISIÓN: \d{2}\/\d{2}\/\d{2}/);
   } finally {
     if (child.exitCode === null) {
       const exited = once(child, "exit");

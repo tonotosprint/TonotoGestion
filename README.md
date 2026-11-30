@@ -51,7 +51,7 @@ El inventario, las ventas y la caja se administran por sucursal, mientras que el
 
 Admin puede crear sucursales y asignar a cada usuario operativo una sucursal desde **Sucursales**. Admin y Gerente pueden elegir la sucursal activa desde el selector superior; Cajeros y Vendedores quedan limitados a la sucursal asignada. En Android también se utiliza la sucursal asignada al usuario. Los reportes, pedidos, presupuestos, compras y turnos de caja operativos se muestran según la sucursal activa.
 
-Para mover mercadería, abrí **Sucursales**, seleccioná el origen y el destino, agregá productos y cantidades, y confirmá la transferencia. La operación descuenta y acredita el stock de ambas sucursales en una sola transacción; no permite transferir más unidades que las disponibles. Las sucursales nuevas comienzan con stock cero y con la caja cerrada. La numeración de comprobantes continúa siendo secuencial para toda la empresa, aunque el historial y los reportes se separan por sucursal.
+Para mover mercadería, abrí **Sucursales**, seleccioná el origen y el destino, armá la lista de productos y cantidades, y confirmá el envío en lote. La operación descuenta y acredita el stock de ambas sucursales en una sola transacción; no permite transferir más unidades que las disponibles. Desde el historial se puede borrar una transferencia y devolver el stock al origen; si el destino ya consumió parte del stock y no alcanza para revertirla, el borrado se rechaza. La operación queda registrada en auditoría. Las sucursales nuevas comienzan con stock cero y con la caja cerrada. La numeración de comprobantes continúa siendo secuencial para toda la empresa, aunque el historial y los reportes se separan por sucursal.
 
 ## Trabajo sin conexión
 

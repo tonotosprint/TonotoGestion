@@ -6,6 +6,7 @@ const state = {
   page: "dashboard",
   selectedBranchId: null,
   branches: [],
+  branchTransferDraft: [],
   lanAddress: "",
   products: [],
   recipes: [],
@@ -274,19 +275,45 @@ const paymentMethods = {
   debit: "Tarjeta de débito",
   credit: "Tarjeta de crédito",
   transfer: "Transferencia",
+  qr: "QR",
   other: "Otro medio"
 };
+
+const fiscalConditions = [
+  "Consumidor final",
+  "Responsable inscripto",
+  "Monotributista",
+  "Exento",
+  "No alcanzado",
+  "Sujeto no categorizado"
+];
+
+function fiscalConditionOptions(selectedValue) {
+  const options = [...fiscalConditions];
+  if (selectedValue && !options.includes(selectedValue)) options.push(selectedValue);
+  return options.map((condition) =>
+    `<option value="${escapeHtml(condition)}" ${condition === selectedValue ? "selected" : ""}>${escapeHtml(condition)}</option>`
+  ).join("");
+}
+
+function setFiscalCondition(select, value) {
+  const condition = value || "Consumidor final";
+  if (!Array.from(select.options).some((option) => option.value === condition)) {
+    select.add(new Option(condition, condition));
+  }
+  select.value = condition;
+}
 
 const pageTitles = {
   dashboard: "Resumen",
   dailySales: "Registro diario",
   sales: "Facturación",
   cashRegister: "Caja",
-  salesOrders: "Ventas",
+  salesOrders: "Pedidos",
   quotes: "Presupuestos",
   purchases: "Compras",
   products: "Productos y stock",
-  recipes: "Recetas",
+  recipes: "Combinaciones",
   labels: "Etiquetas",
   customers: "Clientes",
   accounts: "Cuenta corriente",
@@ -856,7 +883,7 @@ function addProductByBarcode(code, page) {
     if (results) results.hidden = true;
     const content = $("#page-content");
     renderSalesOrders(content);
-    notify(`Escaneado en Ventas: ${product.name}`);
+    notify(`Escaneado en Pedidos: ${product.name}`);
     const updatedInput = $("#order-product-search");
     if (updatedInput) updatedInput.focus();
     return true;
@@ -920,7 +947,7 @@ async function startCameraScanner() {
     quotes: $("#quote-product-search")
   }[state.page];
   if (!searchInput) {
-    throw new Error("Abrí Facturación, Ventas o Presupuestos para escanear productos.");
+    throw new Error("Abrí Facturación, Pedidos o Presupuestos para escanear productos.");
   }
 
   const video = $("#camera-scanner-video");
@@ -1060,7 +1087,7 @@ async function renderMobileConnect(content) {
           <span style="font-size: 20px;">⚡</span>
           <div style="text-align: left;">
             <strong style="font-size: 12px; color: #166534;">Lector de Barras Sincronizado</strong>
-            <p style="margin: 0; font-size: 11px; color: #15803d;">Cualquier producto escaneado desde la app ingresa a Facturación o Ventas.</p>
+            <p style="margin: 0; font-size: 11px; color: #15803d;">Cualquier producto escaneado desde la app ingresa a Facturación o Pedidos.</p>
           </div>
         </div>
       </section>
@@ -1098,7 +1125,7 @@ async function renderMobileConnect(content) {
             <span class="mobile-step-num">4</span>
             <div class="mobile-step-content">
               <strong>Función Lector de Barras</strong>
-              <p>Desde el menú de la app móvil, ingresá a <strong>"Lector de Barras"</strong>. Al escanear productos con la cámara de tu celular, se agregarán automáticamente a la pantalla de <strong>Facturación</strong> o <strong>Ventas</strong> en esta PC.</p>
+              <p>Desde el menú de la app móvil, ingresá a <strong>"Lector de Barras"</strong>. Al escanear productos con la cámara de tu celular, se agregarán automáticamente a la pantalla de <strong>Facturación</strong> o <strong>Pedidos</strong> en esta PC.</p>
             </div>
           </div>
         </div>
@@ -1168,7 +1195,7 @@ function scopeNotice() {
     <section class="scope-note" id="alcance">
       <span class="scope-note-icon" aria-hidden="true">i</span>
       <div><strong>Una base clara para seguir creciendo</strong>
-        <p>Registrá ventas con descuentos y pagos combinados, consultá el movimiento diario, armá recetas que descuentan ingredientes del stock y personalizá comprobantes internos imprimibles. No reemplazan una factura fiscal de ARCA/AFIP.</p>
+        <p>Registrá ventas con descuentos y pagos combinados, consultá el movimiento diario, armá combinaciones que descuentan ingredientes del stock y personalizá comprobantes internos imprimibles. No reemplazan una factura fiscal de ARCA/AFIP.</p>
       </div>
     </section>`;
 }
@@ -1233,7 +1260,7 @@ async function renderProducts(content) {
   state.recipes = recipeData.recipes;
   content.innerHTML = `
     ${pageHeading("Productos y stock", "El catálogo y las existencias actuales de tu negocio.", "Nuevo producto", "new-product",
-      '<button class="button button-secondary" type="button" data-page="recipes">Ver recetas</button><div class="product-search-controls"><select class="filter-control product-search-mode" id="product-search-mode" aria-label="Buscar por"><option value="product">Producto</option><option value="category">Categoría</option><option value="recipe">Receta</option></select><input class="search-control" id="product-search" type="search" placeholder="Buscar producto" aria-label="Buscar producto"></div>')}
+      '<button class="button button-secondary" type="button" data-page="recipes">Ver combinaciones</button><div class="product-search-controls"><select class="filter-control product-search-mode" id="product-search-mode" aria-label="Buscar por"><option value="product">Producto</option><option value="category">Categoría</option><option value="recipe">Combinación</option></select><input class="search-control" id="product-search" type="search" placeholder="Buscar producto" aria-label="Buscar producto"></div>')}
     <section class="data-card stock-import-tools">
       <div class="panel-header"><div class="panel-heading"><h2>Importar y exportar stock</h2><p>CSV UTF-8 o Excel (.xlsx); también reconoce encabezados CODIGO, PRODUCTO, PREC.COMPRA, PRECIO, COD.BARRAS y STOCK.</p></div>
         <div class="heading-actions"><a class="button button-secondary" href="/api/stock.csv">Exportar CSV</a><button class="button button-primary" type="button" data-action="choose-stock-file">Importar archivo</button><input id="stock-import-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></div>
@@ -1279,15 +1306,15 @@ async function renderRecipes(content) {
         <td>${recipe.components.map((component) => `${formatQuantity(component.quantity)} × ${escapeHtml(component.name)}`).join("<br>")}</td>
         <td><span class="table-actions"><button class="table-action table-action-edit" type="button" data-action="edit-recipe" data-id="${recipe.id}">Editar</button><button class="table-action" type="button" data-action="delete-recipe" data-id="${recipe.id}">Borrar</button></span></td>
       </tr>`).join("")
-    : '<tr><td colspan="3"><div class="empty-state"><strong>Todavía no hay recetas.</strong><span>Definí los ingredientes que se descuentan al vender un producto elaborado.</span></div></td></tr>';
+    : '<tr><td colspan="3"><div class="empty-state"><strong>Todavía no hay combinaciones.</strong><span>Definí los ingredientes que se descuentan al vender un producto elaborado.</span></div></td></tr>';
   content.innerHTML = `
-    ${pageHeading("Recetas", "Combiná artículos del catálogo y descontá sus ingredientes al vender el producto elaborado.", "Nueva receta", "new-recipe",
+    ${pageHeading("Combinaciones", "Combiná artículos del catálogo y descontá sus ingredientes al vender el producto elaborado.", "Nueva combinación", "new-recipe",
       '<button class="button button-secondary" type="button" data-page="products">Volver a stock</button>')}
     <section class="data-card"><div class="table-scroll"><table class="data-table">
       <thead><tr><th>PRODUCTO ELABORADO</th><th>INGREDIENTES POR UNIDAD VENDIDA</th><th>ACCIONES</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div></section>
-    <div class="scope-note"><span class="scope-note-icon" aria-hidden="true">i</span><div><strong>El producto elaborado no usa stock propio</strong><p>Al venderlo, se descuenta cada ingrediente según la cantidad definida, incluso si un ingrediente queda con stock negativo. Las recetas guardan los movimientos de inventario para poder revertir correctamente una venta borrada.</p></div></div>`;
+    <div class="scope-note"><span class="scope-note-icon" aria-hidden="true">i</span><div><strong>El producto elaborado no usa stock propio</strong><p>Al venderlo, se descuenta cada ingrediente según la cantidad definida, incluso si un ingrediente queda con stock negativo. Las combinaciones guardan los movimientos de inventario para poder revertir correctamente una venta borrada.</p></div></div>`;
 }
 
 function localBusinessDate() {
@@ -1508,13 +1535,15 @@ async function renderReceiptSettings(content) {
         <div class="field field-full"><label for="receipt-address">Domicilio comercial</label><input class="field-control" id="receipt-address" name="address" maxlength="200" value="${escapeHtml(settings.address)}"></div>
         <div class="field"><label for="receipt-tax-id">CUIT</label><input class="field-control" id="receipt-tax-id" name="taxId" maxlength="32" value="${escapeHtml(settings.tax_id)}"></div>
         <div class="field"><label for="receipt-gross-income">Ingresos brutos</label><input class="field-control" id="receipt-gross-income" name="grossIncome" maxlength="80" value="${escapeHtml(settings.gross_income)}"></div>
-        <div class="field"><label for="receipt-vat-condition">Condición frente al IVA</label><input class="field-control" id="receipt-vat-condition" name="vatCondition" maxlength="80" value="${escapeHtml(settings.vat_condition)}"></div>
+        <div class="field"><label for="receipt-vat-condition">Condición frente al IVA</label><select class="field-control" id="receipt-vat-condition" name="vatCondition">${fiscalConditionOptions(settings.vat_condition)}</select></div>
         <div class="field"><label for="receipt-email">Correo electrónico</label><input class="field-control" id="receipt-email" name="email" type="email" maxlength="254" value="${escapeHtml(settings.email)}"></div>
         <div class="field"><label for="receipt-phone">Teléfono</label><input class="field-control" id="receipt-phone" name="phone" type="tel" maxlength="40" value="${escapeHtml(settings.phone)}"></div>
         <div class="field"><label for="receipt-activity-start">Inicio de actividades</label><input class="field-control" id="receipt-activity-start" name="activityStart" maxlength="40" value="${escapeHtml(settings.activity_start)}"></div>
         <div class="field"><label for="receipt-point-of-sale">Punto de venta</label><input class="field-control" id="receipt-point-of-sale" name="pointOfSale" inputmode="numeric" maxlength="5" value="${escapeHtml(settings.point_of_sale)}" required></div>
         <div class="field"><label for="receipt-title">Título</label><input class="field-control" id="receipt-title" name="receiptTitle" maxlength="40" value="${escapeHtml(settings.receipt_title)}" required></div>
-        <div class="field"><label for="receipt-format">Formato de comprobante</label><select class="field-control" id="receipt-format" name="receiptFormat"><option value="a4" ${settings.receipt_format === "ticket" ? "" : "selected"}>A4</option><option value="ticket" ${settings.receipt_format === "ticket" ? "selected" : ""}>Ticket de 80 mm</option></select><span class="field-help">Los presupuestos se mantienen siempre en A4.</span></div>
+        <div class="field"><label for="receipt-format">Formato de comprobante</label><select class="field-control" id="receipt-format" name="receiptFormat"><option value="a4" ${settings.receipt_format === "ticket" ? "" : "selected"}>A4</option><option value="ticket" ${settings.receipt_format === "ticket" ? "selected" : ""}>Ticket térmico (largo ajustable)</option></select><span class="field-help">El rollo se adapta al contenido; los presupuestos se mantienen siempre en A4.</span></div>
+        <div class="field"><label for="receipt-ticket-length">Contenido del ticket</label><select class="field-control" id="receipt-ticket-length" name="receiptTicketLength"><option value="short" ${settings.receipt_ticket_length === "short" ? "selected" : ""}>Corto</option><option value="long" ${settings.receipt_ticket_length !== "short" ? "selected" : ""}>Largo</option></select><span class="field-help">El corto prioriza productos y total; el largo incluye todos los datos.</span></div>
+        <div class="field"><label for="receipt-ticket-width">Ancho del ticket térmico</label><select class="field-control" id="receipt-ticket-width" name="receiptTicketWidth"><option value="58" ${settings.receipt_ticket_width === 58 ? "selected" : ""}>58 mm</option><option value="80" ${settings.receipt_ticket_width !== 58 ? "selected" : ""}>80 mm</option></select><span class="field-help">Se usa al seleccionar formato térmico.</span></div>
         <div class="field"><label for="receipt-logo">Logo personalizado (PNG, JPG o WebP)</label><input class="field-control" id="receipt-logo" type="file" accept="image/png,image/jpeg,image/webp"><span class="field-help">Imagen de hasta 128 KB. Si la quitás, el comprobante no imprime logo.</span></div>
         <div class="field field-full logo-preview-wrap"><img id="receipt-logo-preview" class="receipt-logo-preview" src="${escapeHtml(state.receiptLogoDataUri)}" alt="Vista previa del logo personalizado" ${state.receiptLogoDataUri ? "" : "hidden"}><button class="button button-secondary" type="button" data-action="clear-receipt-logo">Quitar logo personalizado</button></div>
       </div>
@@ -1659,7 +1688,7 @@ async function renderAdministration(content) {
       <div class="heading-actions"><a class="button button-secondary" href="/api/admin/backup">Descargar respaldo</a><button class="button button-danger" type="button" data-action="choose-backup-file">Restaurar copia</button><input id="backup-restore-file" type="file" accept=".sqlite,.db,application/vnd.sqlite3" hidden></div></div>
       <p class="field-help">Restaurar reemplaza los datos actuales. Antes de hacerlo se guarda automáticamente una copia preventiva junto a la base; al terminar, todas las sesiones se cierran.</p>
     </section>
-    <section class="data-card"><div class="panel-header"><div class="panel-heading"><h2>Usuarios y permisos</h2><p>Los operadores pueden trabajar con ventas, compras, productos y recetas; solo administradores pueden gestionar usuarios, configuración y copias.</p></div></div>
+    <section class="data-card"><div class="panel-header"><div class="panel-heading"><h2>Usuarios y permisos</h2><p>Los operadores pueden trabajar con ventas, compras, productos y combinaciones; solo administradores pueden gestionar usuarios, configuración y copias.</p></div></div>
       <form id="admin-user-form" class="admin-user-form">
         <div class="field"><label for="admin-new-email">Correo</label><input id="admin-new-email" class="field-control" type="email" maxlength="254" required></div>
         <div class="field"><label for="admin-new-password">Contraseña (mínimo 8 caracteres)</label><input id="admin-new-password" class="field-control" type="password" minlength="8" maxlength="128" required></div>
@@ -1673,6 +1702,24 @@ async function renderAdministration(content) {
     </section>`;
 }
 
+function renderBranchTransferDraft() {
+  const container = $("#branch-transfer-draft");
+  if (!container) return;
+  const items = state.branchTransferDraft;
+  container.innerHTML = items.length
+    ? `<div class="table-scroll"><table class="data-table branch-transfer-draft-table">
+        <thead><tr><th>PRODUCTO</th><th>CANTIDAD</th><th></th></tr></thead>
+        <tbody>${items.map((item) => `<tr>
+          <td><span class="table-primary"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.sku)}</small></span></td>
+          <td>${formatQuantity(item.quantityMilli / 1000)}</td>
+          <td><button class="table-action" type="button" data-action="remove-transfer-draft-item" data-id="${item.productId}" aria-label="Quitar ${escapeHtml(item.name)} de la lista">Quitar</button></td>
+        </tr>`).join("")}</tbody>
+      </table></div>`
+    : '<div class="empty-state branch-transfer-empty"><strong>La lista está vacía.</strong><span>Agregá los productos que querés enviar antes de confirmar.</span></div>';
+  $("#branch-transfer-count").textContent = `${items.length} ${items.length === 1 ? "producto" : "productos"}`;
+  $("#branch-transfer-submit").disabled = items.length === 0;
+}
+
 async function renderBranches(content) {
   const [branchData, productData, transferData] = await Promise.all([
     api("/api/branches"),
@@ -1681,6 +1728,7 @@ async function renderBranches(content) {
   ]);
   state.branches = branchData.branches || [];
   state.products = productData.products || [];
+  state.branchTransferDraft = [];
   const activeBranchId = state.selectedBranchId || state.user.branchId;
   const destinationBranchId = state.branches.find((branch) => branch.id !== activeBranchId)?.id;
   const fromOptions = state.branches.map((branch) =>
@@ -1689,14 +1737,13 @@ async function renderBranches(content) {
   const toOptions = state.branches.map((branch) =>
     `<option value="${branch.id}" ${branch.id === destinationBranchId ? "selected" : ""}>${escapeHtml(branch.name)}</option>`
   ).join("");
-  const products = state.products.map((product) =>
-    `<option value="${product.id}">${escapeHtml(product.name)} · ${escapeHtml(product.sku)}</option>`
-  ).join("");
+  const activeProducts = state.products.filter((product) => product.active);
   const transfers = (transferData.transfers || []).map((transfer) => `
     <tr><td>${transfer.id}</td><td>${escapeHtml(transfer.fromBranch)} → ${escapeHtml(transfer.toBranch)}</td>
       <td>${transfer.itemCount}</td><td>${escapeHtml(transfer.createdBy || "—")}</td>
-      <td>${formatDate(transfer.createdAt)}</td></tr>`).join("")
-    || '<tr><td colspan="5"><div class="empty-state">Todavía no hay transferencias.</div></td></tr>';
+      <td>${formatDate(transfer.createdAt)}</td>
+      <td><button class="table-action" type="button" data-action="reverse-branch-transfer" data-id="${transfer.id}">Borrar y devolver stock</button></td></tr>`).join("")
+    || '<tr><td colspan="6"><div class="empty-state">Todavía no hay transferencias.</div></td></tr>';
   const users = (branchData.users || []).map((user) => `
     <tr><td>${escapeHtml(user.displayName || user.username)}<small>${escapeHtml(user.role)}</small></td>
       <td><select class="field-control branch-user-select" data-user-id="${user.id}" aria-label="Sucursal de ${escapeHtml(user.username)}">
@@ -1719,16 +1766,27 @@ async function renderBranches(content) {
       <tbody>${users || '<tr><td colspan="3">No hay usuarios.</td></tr>'}</tbody></table></div></section>` : ""}
     <section class="data-card">
       <div class="panel-header"><div class="panel-heading"><h2>Transferir stock</h2><p>El origen debe tener existencias suficientes; al confirmar, se descuenta y acredita de inmediato.</p></div></div>
-      <form id="branch-transfer-form" class="field-grid">
+      <form id="branch-transfer-form" class="field-grid branch-transfer-form" novalidate>
         <div class="field"><label for="transfer-from-branch">Origen</label><select class="field-control" id="transfer-from-branch" name="fromBranchId" required>${fromOptions}</select></div>
         <div class="field"><label for="transfer-to-branch">Destino</label><select class="field-control" id="transfer-to-branch" name="toBranchId" required>${toOptions}</select></div>
-        <div class="field"><label for="transfer-product">Producto</label><select class="field-control" id="transfer-product" name="productId" required>${products}</select></div>
-        <div class="field"><label for="transfer-quantity">Cantidad</label><input class="field-control" id="transfer-quantity" name="quantity" type="number" min="0.001" step="0.001" required></div>
-        <div class="field field-full"><button class="button button-primary" type="submit">Confirmar transferencia</button><p class="form-error" id="branch-transfer-error" role="alert"></p></div>
+        <div class="field field-full">
+          <div class="branch-transfer-builder">
+            <div class="field"><label for="transfer-product">Producto</label><select class="field-control" id="transfer-product" required>
+              <option value="">Elegí un producto</option>${activeProducts.map((product) => `<option value="${product.id}">${escapeHtml(product.name)} · ${escapeHtml(product.sku)}</option>`).join("")}
+            </select></div>
+            <div class="field"><label for="transfer-quantity">Cantidad</label><input class="field-control" id="transfer-quantity" type="number" min="0.001" step="0.001" required></div>
+            <button class="button button-secondary branch-transfer-add" type="button" data-action="add-transfer-draft-item">Agregar a la lista</button>
+          </div>
+          <p class="form-error" id="branch-transfer-item-error" role="alert"></p>
+          <div class="branch-transfer-draft-heading"><strong>Productos para transferir</strong><span class="status-pill" id="branch-transfer-count">0 productos</span></div>
+          <div id="branch-transfer-draft"></div>
+        </div>
+        <div class="field field-full branch-transfer-submit-row"><button class="button button-primary" id="branch-transfer-submit" type="submit" disabled>Confirmar y enviar lista</button><p class="form-error" id="branch-transfer-error" role="alert"></p></div>
       </form>
     </section>
     <section class="data-card"><div class="panel-header"><div class="panel-heading"><h2>Transferencias recientes</h2><p>Historial de movimientos entre sucursales.</p></div></div>
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>N.º</th><th>RECORRIDO</th><th>PRODUCTOS</th><th>USUARIO</th><th>FECHA</th></tr></thead><tbody>${transfers}</tbody></table></div></section>`;
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>N.º</th><th>RECORRIDO</th><th>PRODUCTOS</th><th>USUARIO</th><th>FECHA</th><th>ACCIONES</th></tr></thead><tbody>${transfers}</tbody></table></div></section>`;
+  renderBranchTransferDraft();
 }
 
 function saleSearchResults(query) {
@@ -1736,13 +1794,14 @@ function saleSearchResults(query) {
   if (!results) return;
   const normalized = normalizeProductSearch(query);
   const matching = normalized
-    ? state.products.filter((product) =>
-      normalizeProductSearch(product.name).includes(normalized)
-    ).slice(0, 8)
+    ? state.products.filter((product) => product.active && Number.isFinite(rankProductSearch(product, query)))
+      .sort((left, right) => rankProductSearch(left, query) - rankProductSearch(right, query) ||
+        left.name.localeCompare(right.name, "es-AR"))
+      .slice(0, 8)
     : [];
   results.innerHTML = matching.length
     ? matching.map((product) => `<button class="sale-search-result" type="button" role="option" data-action="select-sale-product" data-id="${product.id}">
-        <span class="sale-result-name"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.sku)}${product.barcode ? ` · ${escapeHtml(product.barcode)}` : ""}${product.category ? ` · ${escapeHtml(product.category)}` : ""}${state.recipes.some((recipe) => recipe.productId === product.id) ? " · Elaborado por receta" : ""}</small></span>
+        <span class="sale-result-name"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.sku)}${product.barcode ? ` · ${escapeHtml(product.barcode)}` : ""}${product.category ? ` · ${escapeHtml(product.category)}` : ""}${state.recipes.some((recipe) => recipe.productId === product.id) ? " · Elaborado por combinación" : ""}</small></span>
         <span class="sale-result-meta"><strong>${formatMoney(product.price)} · ${formatMoney(product.price2)} · ${formatMoney(product.price3)}</strong><small>Precios 1 / 2 / 3 · Stock: ${formatQuantity(product.stock)}</small></span>
       </button>`).join("")
     : `<span class="sale-search-empty">${normalized ? "No encontramos productos con ese nombre." : "Escribí el nombre del producto para buscar."}</span>`;
@@ -1754,9 +1813,10 @@ function quoteSearchResults(query) {
   if (!results) return;
   const normalized = normalizeProductSearch(query);
   const matching = normalized
-    ? state.products.filter((product) => product.active &&
-      normalizeProductSearch(`${product.name} ${product.sku} ${product.barcode} ${product.category}`).includes(normalized)
-    ).slice(0, 8)
+    ? state.products.filter((product) => product.active && Number.isFinite(rankProductSearch(product, query)))
+      .sort((left, right) => rankProductSearch(left, query) - rankProductSearch(right, query) ||
+        left.name.localeCompare(right.name, "es-AR"))
+      .slice(0, 8)
     : [];
   results.innerHTML = matching.length
     ? matching.map((product) => `<button class="sale-search-result" type="button" role="option" data-action="select-quote-product" data-id="${product.id}">
@@ -1772,9 +1832,10 @@ function orderProductSearchResults(query) {
   if (!results) return;
   const normalized = normalizeProductSearch(query);
   const matching = normalized
-    ? state.products.filter((product) => product.active &&
-      normalizeProductSearch(product.name).includes(normalized)
-    ).slice(0, 8)
+    ? state.products.filter((product) => product.active && Number.isFinite(rankProductSearch(product, query)))
+      .sort((left, right) => rankProductSearch(left, query) - rankProductSearch(right, query) ||
+        left.name.localeCompare(right.name, "es-AR"))
+      .slice(0, 8)
     : [];
   results.innerHTML = matching.length
     ? matching.map((product) => `<button class="sale-search-result" type="button" role="option" data-action="select-order-product" data-id="${product.id}">
@@ -1886,6 +1947,9 @@ function renderPaymentRows() {
       <button class="payment-remove" type="button" data-action="remove-payment" data-index="${index}" aria-label="Quitar medio de pago" ${state.salePayments.length === 1 ? "disabled" : ""}>×</button>
     </div>`;
   }).join("");
+  $$(".payment-method-choice").forEach((button) => {
+    button.disabled = state.salePayments.some((payment) => payment.method === button.dataset.method);
+  });
   syncPaymentBalance();
 }
 
@@ -1928,7 +1992,6 @@ function updateSalesSummary() {
   const subtotal = $("#sale-subtotal");
   if (!subtotal) return;
   subtotal.textContent = formatMoney(totals.subtotalCents / 100);
-  $("#sale-item-discount-total").textContent = `− ${formatMoney(totals.itemDiscountCents / 100)}`;
   $("#sale-general-discount-amount").textContent = `− ${formatMoney(totals.generalDiscountCents / 100)}`;
   $("#sale-discount-total").textContent = `− ${formatMoney(totals.discountCents / 100)}`;
   $("#sale-total").textContent = formatMoney(totals.totalCents / 100);
@@ -1989,25 +2052,28 @@ async function renderSalesDesk(content) {
     </div></section>` : ""}
     <section class="sales-workspace">
       <div class="sales-left-column">
-        <article class="panel sales-composer">
-          <header class="panel-header"><div class="panel-heading"><h2>Agregar productos</h2><p>Buscá por nombre o código de producto.</p></div></header>
+        <article class="panel sales-customer-panel">
+          <header class="panel-header"><div class="panel-heading"><h2>Cliente</h2><p>Elegí o completá los datos del cliente por separado de los productos.</p></div></header>
           <div class="sale-customer-field field"><label for="sale-customer">Cliente registrado</label><select class="field-control" id="sale-customer" ${state.activeOrderId ? "disabled" : ""}><option value="">Consumidor final / sin descuento</option>${state.customers.map((customer) => `<option value="${customer.id}" ${String(customer.id) === String(state.selectedCustomerId || "") ? "selected" : ""}>${escapeHtml(customer.name)} · ${customer.discountPercent}% descuento</option>`).join("")}</select><span class="field-help">El descuento del cliente se suma a los descuentos por producto.</span></div>
           <div class="sale-customer-field field"><label for="sale-contact">Razón social / cliente</label><input class="field-control" id="sale-contact" maxlength="120" value="${escapeHtml(state.salesOrders.find((order) => order.id === state.activeOrderId)?.contact || state.customers.find((customer) => customer.id === state.selectedCustomerId)?.name || "Consumidor final")}" autocomplete="off" ${state.activeOrderId ? "readonly" : ""}></div>
           <details class="customer-extra sale-customer-field">
             <summary>Datos adicionales del cliente para el comprobante</summary>
             <div class="field-grid">
               <div class="field"><label for="sale-contact-tax-id">CUIT / identificación</label><input class="field-control" id="sale-contact-tax-id" maxlength="32"></div>
-              <div class="field"><label for="sale-contact-vat">Condición frente al IVA</label><input class="field-control" id="sale-contact-vat" maxlength="80" value="Consumidor final"></div>
+              <div class="field"><label for="sale-contact-vat">Condición frente al IVA</label><select class="field-control" id="sale-contact-vat">${fiscalConditionOptions("Consumidor final")}</select></div>
               <div class="field field-full"><label for="sale-contact-address">Domicilio comercial</label><input class="field-control" id="sale-contact-address" maxlength="200"></div>
               <div class="field"><label for="sale-contact-phone">Teléfono</label><input class="field-control" id="sale-contact-phone" type="tel" maxlength="40"></div>
               <div class="field"><label for="sale-contact-email">Correo</label><input class="field-control" id="sale-contact-email" type="email" maxlength="254"></div>
             </div>
           </details>
+        </article>
+        <article class="panel cart-panel sales-composer">
+          <header class="panel-header"><div class="panel-heading"><h2>Productos y carrito</h2><p>Buscá por nombre o código y agregá directamente a la venta.</p></div></header>
           <div class="sale-product-picker">
-            <label class="sale-search-label" for="sale-product-search">Producto</label>
+            <label class="sale-search-label" for="sale-product-search">Buscar producto</label>
             <div class="sale-search-wrap">
               <span class="sale-search-icon" aria-hidden="true">⌕</span>
-              <input class="field-control sale-search-input" id="sale-product-search" type="search" placeholder="Buscar por nombre del producto…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="sale-search-results" aria-expanded="false">
+              <input class="field-control sale-search-input" id="sale-product-search" type="search" placeholder="Nombre, SKU o código de barras…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="sale-search-results" aria-expanded="false">
               <button class="camera-scan-button" type="button" data-action="toggle-camera-scanner" aria-label="Activar lector con cámara" title="Activar lector con cámara">▣</button>
               <div class="sale-search-results" id="sale-search-results" role="listbox" hidden></div>
             </div>
@@ -2030,27 +2096,24 @@ async function renderSalesDesk(content) {
             <p class="field-help">Se guarda solamente en esta venta y no modifica el inventario.</p>
           </details>
           <p class="sale-stock-note"><span class="scope-note-icon" aria-hidden="true">i</span> Los productos del catálogo se descuentan del inventario aunque el stock quede negativo.</p>
-        </article>
-        <article class="panel cart-panel">
-          <header class="panel-header"><div class="panel-heading"><h2>Carrito de venta</h2><p><span id="sale-item-count">${state.salesCart.length}</span> productos · ${state.activeOrderId ? "Quitá los artículos que no vas a facturar." : "Editá cantidad o descuento directamente."}</p></div></header>
+          <header class="panel-header cart-table-header"><div class="panel-heading"><h3>Carrito de venta</h3><p><span id="sale-item-count">${state.salesCart.length}</span> productos · ${state.activeOrderId ? "Quitá los artículos que no vas a facturar." : "Editá cantidad o descuento directamente."}</p></div></header>
           <div class="table-scroll"><table class="data-table sales-cart-table"><thead><tr><th>PRODUCTO</th><th>PRECIO UNIT.</th><th>CANTIDAD</th><th>DESC. %</th><th>SUBTOTAL</th><th></th></tr></thead><tbody id="sales-cart"></tbody></table></div>
         </article>
-        <article class="panel sales-history">
-          <header class="panel-header"><div class="panel-heading"><h2>Ventas recientes</h2><p>Últimos movimientos registrados</p></div></header>
+        <details class="panel sales-history">
+          <summary><span><strong>Ventas recientes</strong><small>Últimos movimientos registrados</small></span><span class="history-count">${recentSales.length}</span></summary>
           ${recentSales.length ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>NÚMERO</th><th>CLIENTE</th><th>CREÓ</th><th>FECHA</th><th>TOTAL</th><th>ACCIONES</th></tr></thead><tbody>${recentSales.map((sale) => `<tr><td>${escapeHtml(sale.number)}</td><td>${escapeHtml(sale.contact)}</td><td>${escapeHtml(sale.createdBy || "—")}</td><td>${formatDate(sale.createdAt)}</td><td>${formatMoney(sale.total)}</td><td><span class="table-actions"><button class="table-action table-action-edit" type="button" data-action="print-sale" data-id="${sale.id}">Comprobante</button>${["admin", "manager"].includes(state.user?.role) ? `<button class="table-action" type="button" data-action="delete-sale" data-id="${sale.id}">Borrar</button>` : ""}</span></td></tr>`).join("")}</tbody></table></div>` : '<div class="empty-state"><strong>Todavía no hay ventas registradas.</strong><span>Al completar la primera venta, la vas a encontrar acá.</span></div>'}
-        </article>
+        </details>
       </div>
       <aside class="panel sale-summary">
         <div class="sale-summary-header"><span class="summary-icon" aria-hidden="true">▤</span><span><strong>Resumen de venta</strong><small>Importes en pesos argentinos</small></span></div>
         <div class="summary-row"><span>Subtotal</span><strong id="sale-subtotal">${formatMoney(0)}</strong></div>
-        <div class="summary-row"><span>Desc. por producto</span><strong class="summary-discount" id="sale-item-discount-total">− ${formatMoney(0)}</strong></div>
         <label class="summary-discount-control" for="sale-general-discount"><span>Descuento general (%)</span><input class="field-control" id="sale-general-discount" type="number" min="0" max="100" step="0.01" value="${escapeHtml(state.generalDiscountPercent)}" aria-label="Descuento general en porcentaje" ${state.activeOrderId ? "readonly" : ""}></label>
         <div class="summary-row"><span>Importe desc. general</span><strong class="summary-discount" id="sale-general-discount-amount">− ${formatMoney(0)}</strong></div>
         <div class="summary-row summary-row-total-discounts"><span>Total de descuentos</span><strong class="summary-discount" id="sale-discount-total">− ${formatMoney(0)}</strong></div>
         <div class="summary-grand-total"><span>Total a cobrar</span><strong id="sale-total">${formatMoney(0)}</strong></div>
         <label class="summary-discount-control sale-mode-control" for="sale-mode"><span>Modalidad de cobro</span><select class="field-control" id="sale-mode"><option value="paid" ${state.saleMode === "paid" ? "selected" : ""}>Venta cobrada</option><option value="deposit" ${state.saleMode === "deposit" ? "selected" : ""}>Venta con seña</option><option value="account" ${state.saleMode === "account" ? "selected" : ""}>Fiado / cuenta corriente</option></select></label>
         <div class="sale-payments-section">
-          <div class="sale-payment-heading"><strong>Medios de pago</strong><button type="button" class="add-line" data-action="add-payment">+ Agregar</button></div>
+          <div class="sale-payment-heading"><strong>Medios de pago</strong><details class="multiple-payment-picker"><summary>Múltiple</summary><div class="payment-method-picker">${Object.entries(paymentMethods).filter(([method]) => method !== "other").map(([method, name]) => `<button type="button" class="payment-method-choice" data-action="add-payment" data-method="${method}" ${state.salePayments.some((payment) => payment.method === method) ? "disabled" : ""}>${escapeHtml(name)}</button>`).join("")}</div></details></div>
           <div id="sale-payment-rows"></div>
           <p id="payment-balance-error" class="payment-balance-error" role="alert"></p>
         </div>
@@ -2115,7 +2178,7 @@ async function renderSalesOrders(content) {
   const generalDiscountCents = Math.round(totalBeforeGeneral * Number(state.orderGeneralDiscountPercent || 0) / 100);
   const orderTotalCents = totalBeforeGeneral - generalDiscountCents;
   content.innerHTML = `
-    <div class="page-heading"><div><span class="eyebrow">PEDIDOS DE VENTA</span><h1>Ventas</h1><p>Prepará pedidos sin descontar stock. La venta se confirma en Facturación.</p></div></div>
+    <div class="page-heading"><div><span class="eyebrow">PEDIDOS</span><h1>Pedidos</h1><p>Prepará pedidos sin descontar stock. La venta se confirma en Facturación.</p></div></div>
     <section class="sales-workspace quote-workspace">
       <div class="sales-left-column">
         <article class="panel sales-composer">
@@ -2402,7 +2465,7 @@ function openRecipeModal(recipe = null) {
   form.dataset.recipeId = recipe?.id || "";
   const productId = recipe?.productId || "";
   const components = recipe?.components || [{ quantity: 1 }, { quantity: 1 }];
-  showModal(recipe ? "Editar receta" : "Nueva receta", "PRODUCTO ELABORADO", `
+  showModal(recipe ? "Editar combinación" : "Nueva combinación", "PRODUCTO ELABORADO", `
     <p class="transaction-intro">Indicá cuántas unidades de cada ingrediente se descuentan por cada unidad vendida del producto elaborado.</p>
     <div class="field"><label for="recipe-product">Producto elaborado</label><select class="field-control" id="recipe-product" required>${recipeProductOptions(productId, recipe?.id || "")}</select></div>
     <div id="recipe-new-product" class="field-grid recipe-new-product" hidden>
@@ -2417,7 +2480,7 @@ function openRecipeModal(recipe = null) {
       <div id="recipe-components">${components.map((component, index) => recipeComponentLine(index, component, productId)).join("")}</div>
     </div>
     <p class="modal-error" id="modal-error" role="alert"></p>`,
-    `<button class="button button-secondary" type="button" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">${recipe ? "Guardar cambios" : "Guardar receta"}</button>`);
+    `<button class="button button-secondary" type="button" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">${recipe ? "Guardar cambios" : "Guardar combinación"}</button>`);
   $("#recipe-product").focus();
 }
 
@@ -2512,6 +2575,65 @@ function loadOrderForBilling(order) {
   setPage("sales");
 }
 
+const sidebarTooltip = document.createElement("div");
+sidebarTooltip.id = "sidebar-tooltip";
+sidebarTooltip.setAttribute("role", "tooltip");
+sidebarTooltip.hidden = true;
+document.body.append(sidebarTooltip);
+
+$$(".primary-nav .nav-link[data-tooltip]").forEach((link) => {
+  link.setAttribute("aria-label", link.dataset.tooltip);
+  link.removeAttribute("title");
+});
+
+function showSidebarTooltip(link) {
+  const sidebar = $("#sidebar");
+  if (!sidebar.classList.contains("is-collapsed") || window.matchMedia("(max-width: 780px)").matches) {
+    sidebarTooltip.hidden = true;
+    return;
+  }
+  sidebarTooltip.textContent = link.dataset.tooltip;
+  sidebarTooltip.hidden = false;
+  const sidebarBounds = sidebar.getBoundingClientRect();
+  const linkBounds = link.getBoundingClientRect();
+  const tooltipBounds = sidebarTooltip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(
+    Math.max(sidebarBounds.right + 8, linkBounds.right + 9),
+    window.innerWidth - tooltipBounds.width - 8
+  ));
+  const top = Math.max(8, Math.min(
+    linkBounds.top + (linkBounds.height - tooltipBounds.height) / 2,
+    window.innerHeight - tooltipBounds.height - 8
+  ));
+  sidebarTooltip.style.left = `${left}px`;
+  sidebarTooltip.style.top = `${top}px`;
+}
+
+document.addEventListener("pointerover", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest("#sidebar .primary-nav .nav-link[data-tooltip]");
+  if (link && !link.contains(event.relatedTarget)) showSidebarTooltip(link);
+});
+
+document.addEventListener("pointerout", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest("#sidebar .primary-nav .nav-link[data-tooltip]");
+  if (link && !link.contains(event.relatedTarget)) sidebarTooltip.hidden = true;
+});
+
+document.addEventListener("focusin", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest("#sidebar .primary-nav .nav-link[data-tooltip]");
+  if (link) showSidebarTooltip(link);
+});
+
+document.addEventListener("focusout", (event) => {
+  if (!(event.target instanceof Element)) return;
+  if (event.target.closest("#sidebar .primary-nav .nav-link[data-tooltip]")) {
+    sidebarTooltip.hidden = true;
+  }
+});
+
 document.addEventListener("click", async (event) => {
   if (state.onlineVerificationLocked) {
     const retryButton = event.target.closest('[data-action="retry-online-verification"]');
@@ -2532,6 +2654,66 @@ document.addEventListener("click", async (event) => {
   const actionButton = event.target.closest("[data-action]");
   if (!actionButton) return;
   const { action } = actionButton.dataset;
+  if (action === "add-transfer-draft-item") {
+    const productSelect = $("#transfer-product");
+    const quantityInput = $("#transfer-quantity");
+    const error = $("#branch-transfer-item-error");
+    error.textContent = "";
+    if (!productSelect.reportValidity() || !quantityInput.reportValidity()) return;
+    const productId = Number(productSelect.value);
+    const product = state.products.find((item) => item.id === productId && item.active);
+    const quantityMilli = Math.round(Number(quantityInput.value) * 1000);
+    if (!product || !Number.isSafeInteger(quantityMilli) || quantityMilli <= 0) {
+      error.textContent = "Elegí un producto activo y una cantidad válida.";
+      return;
+    }
+    const existing = state.branchTransferDraft.find((item) => item.productId === productId);
+    if (!existing && state.branchTransferDraft.length >= 100) {
+      error.textContent = "La lista puede incluir hasta 100 productos distintos.";
+      return;
+    }
+    if (existing) {
+      const combinedQuantity = existing.quantityMilli + quantityMilli;
+      if (!Number.isSafeInteger(combinedQuantity)) {
+        error.textContent = "La cantidad total supera el límite permitido.";
+        return;
+      }
+      existing.quantityMilli = combinedQuantity;
+    } else {
+      state.branchTransferDraft.push({
+        productId,
+        name: product.name,
+        sku: product.sku,
+        quantityMilli
+      });
+    }
+    productSelect.value = "";
+    quantityInput.value = "";
+    renderBranchTransferDraft();
+    productSelect.focus();
+    return;
+  }
+  if (action === "remove-transfer-draft-item") {
+    const productId = Number(actionButton.dataset.id);
+    state.branchTransferDraft = state.branchTransferDraft.filter((item) => item.productId !== productId);
+    renderBranchTransferDraft();
+    return;
+  }
+  if (action === "reverse-branch-transfer") {
+    const transferId = Number(actionButton.dataset.id);
+    if (!window.confirm(`¿Borrar la transferencia #${transferId}? El stock se devolverá al origen y se descontará del destino. No se puede borrar si el destino ya consumió los productos.`)) return;
+    actionButton.disabled = true;
+    try {
+      await api(`/api/branches/transfers/${transferId}`, { method: "DELETE" });
+      notify("Transferencia borrada; el stock volvió al origen.");
+      await renderPage();
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      if (actionButton.isConnected) actionButton.disabled = false;
+    }
+    return;
+  }
   if (action === "toggle-theme") {
     toggleTheme();
     return;
@@ -2760,7 +2942,7 @@ document.addEventListener("click", async (event) => {
     const lines = $("#recipe-components");
     const components = $$(".recipe-component-line", lines);
     if (components.length >= 50) {
-      notify("Una receta admite hasta 50 ingredientes.", true);
+      notify("Una combinación admite hasta 50 ingredientes.", true);
       return;
     }
     const index = components.length;
@@ -2769,7 +2951,7 @@ document.addEventListener("click", async (event) => {
   if (action === "remove-recipe-component") {
     const lines = $("#recipe-components");
     if ($$(".recipe-component-line", lines).length <= 2) {
-      notify("Una receta debe tener por lo menos dos ingredientes.", true);
+      notify("Una combinación debe tener por lo menos dos ingredientes.", true);
       return;
     }
     actionButton.closest(".recipe-component-line").remove();
@@ -2786,11 +2968,11 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "delete-recipe") {
     const recipe = state.recipes.find((item) => item.id === Number(actionButton.dataset.id));
-    if (!recipe || !window.confirm(`¿Borrar la receta de "${recipe.productName}"? Las ventas ya registradas conservarán el detalle de inventario necesario para poder revertirlas.`)) return;
+    if (!recipe || !window.confirm(`¿Borrar la combinación de "${recipe.productName}"? Las ventas ya registradas conservarán el detalle de inventario necesario para poder revertirlas.`)) return;
     actionButton.disabled = true;
     try {
       await api(`/api/recipes/${recipe.id}`, { method: "DELETE" });
-      notify(`Receta de ${recipe.productName} borrada.`);
+      notify(`Combinación de ${recipe.productName} borrada.`);
       await renderPage();
     } catch (error) {
       actionButton.disabled = false;
@@ -3056,7 +3238,7 @@ document.addEventListener("click", async (event) => {
     event.preventDefault();
     showModal("Alcance de esta versión", "TONOTOS GESTIÓN", `
       <p class="transaction-intro">La primera versión permite crear un espacio privado para tu empresa y gestionar un catálogo de productos con código, categoría, costo, precio y existencias.</p>
-      <p class="transaction-intro">Podés registrar ventas y compras, consultar el registro diario, aplicar descuentos y armar recetas de productos. Al vender un producto con receta se descuentan sus ingredientes; las ventas pueden dejar saldos negativos que se compensan con compras posteriores.</p>
+      <p class="transaction-intro">Podés registrar ventas y compras, consultar el registro diario, aplicar descuentos y armar combinaciones de productos. Al vender un producto combinado se descuentan sus ingredientes; las ventas pueden dejar saldos negativos que se compensan con compras posteriores.</p>
       <div class="scope-note"><span class="scope-note-icon" aria-hidden="true">i</span><div><strong>Importante para operar en Argentina</strong><p>El comprobante es interno, no es una factura ni un comprobante fiscal de ARCA/AFIP. Esta versión no calcula impuestos, IVA, contabilidad o nómina.</p></div></div>`,
       '<button class="button button-primary" type="button" data-action="close-modal">Entendido</button>');
   }
@@ -3089,7 +3271,7 @@ document.addEventListener("click", async (event) => {
     $("#sale-selected-product").innerHTML = `<strong>${escapeHtml(product.name)}</strong><span class="sale-selected-sku">${escapeHtml(product.sku)}</span><div class="sale-selected-prices" role="group" aria-label="Elegir precio del producto">${[product.price, product.price2, product.price3].map((price, index) => {
       const tier = index + 1;
       return `<button class="sale-price-option ${tier === state.salePriceTier ? "is-selected" : ""}" type="button" data-action="select-sale-price" data-tier="${tier}" aria-pressed="${tier === state.salePriceTier}"><small>Precio ${tier}</small><strong>${formatMoney(price)}</strong></button>`;
-    }).join("")}</div><small>${recipe ? "Se descontarán sus ingredientes según la receta." : `Stock actual: ${formatQuantity(product.stock)} · Podés vender igual si no alcanza.`}</small>`;
+    }).join("")}</div><small>${recipe ? "Se descontarán sus ingredientes según la combinación." : `Stock actual: ${formatQuantity(product.stock)} · Podés vender igual si no alcanza.`}</small>`;
     $("#sale-add-product").disabled = false;
     $("#sale-quantity").focus();
   }
@@ -3206,8 +3388,13 @@ document.addEventListener("click", async (event) => {
       return;
     }
     const used = new Set(state.salePayments.map((payment) => payment.method));
-    const nextMethod = Object.keys(paymentMethods).find((method) => !used.has(method));
+    const requestedMethod = actionButton.dataset.method;
+    const nextMethod = requestedMethod || Object.keys(paymentMethods).find((method) => !used.has(method));
     if (!nextMethod) return;
+    if (used.has(nextMethod)) {
+      notify("Ese medio de pago ya está agregado.", true);
+      return;
+    }
     state.salePayments.push({ method: nextMethod, amount: "0.00" });
     renderPaymentRows();
     updateSalesSummary();
@@ -3496,7 +3683,7 @@ document.addEventListener("change", (event) => {
     const customer = state.customers.find((entry) => entry.id === state.selectedCustomerId);
     $("#sale-contact").value = customer?.name || "Consumidor final";
     $("#sale-contact-tax-id").value = customer?.taxId || "";
-    $("#sale-contact-vat").value = customer?.vatCondition || "Consumidor final";
+    setFiscalCondition($("#sale-contact-vat"), customer?.vatCondition);
     $("#sale-contact-address").value = customer?.address || "";
     $("#sale-contact-phone").value = customer?.phone || "";
     $("#sale-contact-email").value = customer?.email || "";
@@ -3650,6 +3837,12 @@ document.addEventListener("change", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && ["transfer-product", "transfer-quantity"].includes(event.target.id)) {
+    event.preventDefault();
+    const addButton = $('[data-action="add-transfer-draft-item"]');
+    if (addButton) addButton.click();
+    return;
+  }
   if (event.target.id === "sale-product-search" && event.key === "Enter") {
     const scannedBarcode = event.target.value.trim();
     const exactBarcode = state.products.find((product) => product.barcode && product.barcode === scannedBarcode);
@@ -3781,9 +3974,9 @@ $("#modal-form").addEventListener("submit", async (event) => {
         body: JSON.stringify(recipeData)
       });
       $("#modal").close();
-      notify(kind === "recipe-edit" ? "Receta actualizada correctamente." : productSelection === "new"
-        ? "Producto y receta creados. Al venderlo se descontarán sus ingredientes."
-        : "Receta creada. Al vender este producto se descontarán sus ingredientes.");
+      notify(kind === "recipe-edit" ? "Combinación actualizada correctamente." : productSelection === "new"
+        ? "Producto y combinación creados. Al venderlo se descontarán sus ingredientes."
+        : "Combinación creada. Al vender este producto se descontarán sus ingredientes.");
       await renderPage();
       return;
     }
@@ -3901,19 +4094,33 @@ document.addEventListener("submit", async (event) => {
     const form = event.target;
     const error = $("#branch-transfer-error");
     const button = $('button[type="submit"]', form);
-    const values = new FormData(form);
     error.textContent = "";
+    if (!$("#transfer-from-branch").reportValidity() || !$("#transfer-to-branch").reportValidity()) return;
+    const fromBranchId = Number($("#transfer-from-branch").value);
+    const toBranchId = Number($("#transfer-to-branch").value);
+    if (fromBranchId === toBranchId) {
+      error.textContent = "Elegí sucursales distintas para el origen y el destino.";
+      return;
+    }
+    if (!state.branchTransferDraft.length) {
+      error.textContent = "Agregá al menos un producto a la lista antes de enviarla.";
+      return;
+    }
+    const items = state.branchTransferDraft.map((item) => ({
+      productId: item.productId,
+      quantity: (item.quantityMilli / 1000).toFixed(3)
+    }));
     button.disabled = true;
     try {
       const result = await api("/api/branches/transfers", {
         method: "POST",
         body: JSON.stringify({
-          fromBranchId: Number(values.get("fromBranchId")),
-          toBranchId: Number(values.get("toBranchId")),
-          items: [{ productId: Number(values.get("productId")), quantity: values.get("quantity") }]
+          fromBranchId,
+          toBranchId,
+          items
         })
       });
-      notify(`Stock transferido de ${result.fromBranch} a ${result.toBranch}.`);
+      notify(`${items.length} ${items.length === 1 ? "producto transferido" : "productos transferidos"} de ${result.fromBranch} a ${result.toBranch}.`);
       await renderPage();
     } catch (submitError) {
       error.textContent = submitError.message;
@@ -4011,6 +4218,8 @@ document.addEventListener("submit", async (event) => {
         pointOfSale: values.get("pointOfSale"),
         receiptTitle: values.get("receiptTitle"),
         receiptFormat: values.get("receiptFormat"),
+        receiptTicketWidth: values.get("receiptTicketWidth"),
+        receiptTicketLength: values.get("receiptTicketLength"),
         logoDataUri: state.receiptLogoDataUri
       })
     });

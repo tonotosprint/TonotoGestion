@@ -7,11 +7,11 @@
     <meta name="description" content="Gestioná ventas, compras y stock de tu empresa desde un solo lugar.">
     <title>Tonotos Gestión</title>
     <link rel="icon" href="./logo-tonotos.png" type="image/png">
-    <link rel="stylesheet" href="./styles.css?v=20261125-1">
+    <link rel="stylesheet" href="./styles.css?v=20261130-4">
     <script src="./qrcode.min.js"></script>
     <script src="./zxing-browser.min.js" defer></script>
-    <script src="./product-search.js?v=20261027-4"></script>
-    <script src="./app.js?v=20261115-3" defer></script>
+    <script src="./product-search.js?v=20261130-1"></script>
+    <script src="./app.js?v=20261130-4" defer></script>
   </head>
   <body>
     <main id="launch-screen" class="launch-screen" aria-labelledby="launch-title">
@@ -76,6 +76,7 @@
 
     <div id="app-screen" class="app-shell" hidden>
       <aside id="sidebar" class="sidebar">
+        <div class="sidebar-scrollable">
         <div class="sidebar-top">
           <a class="brand" href="#" data-page="dashboard" aria-label="Tonotos Gestión, inicio">
               <span class="brand-mark" aria-hidden="true"><img src="./logo-tonotos.png" alt=""></span>
@@ -86,21 +87,23 @@
         <span class="workspace-badge"><span class="status-dot"></span> ESPACIO DE TRABAJO</span>
         <div class="nav-section-label">MENÚ PRINCIPAL</div>
         <nav class="primary-nav" aria-label="Menú principal">
-          <button class="nav-link is-active" type="button" data-page="dashboard" data-tooltip="Resumen"><span class="nav-icon" aria-hidden="true">◫</span> Resumen</button>
-          <button class="nav-link" type="button" data-page="dailySales" data-tooltip="Registro diario"><span class="nav-icon" aria-hidden="true">▤</span> Registro diario</button>
-          <button class="nav-link" type="button" data-page="sales" data-tooltip="Facturación"><span class="nav-icon" aria-hidden="true">▣</span> Facturación</button>
-          <button class="nav-link" type="button" data-page="cashRegister" data-tooltip="Caja"><span class="nav-icon" aria-hidden="true">▣</span> Caja</button>
-          <button class="nav-link" type="button" data-page="salesOrders" data-tooltip="Ventas"><span class="nav-icon" aria-hidden="true">↗</span> Ventas</button>
-          <button class="nav-link" type="button" data-page="quotes" data-tooltip="Presupuestos"><span class="nav-icon" aria-hidden="true">▧</span> Presupuestos</button>
-          <button class="nav-link" type="button" data-page="purchases" data-tooltip="Compras"><span class="nav-icon" aria-hidden="true">↙</span> Compras</button>
-          <button class="nav-link" type="button" data-page="products" data-tooltip="Productos y stock"><span class="nav-icon" aria-hidden="true">▦</span> Productos y stock</button>
-          <button class="nav-link" type="button" data-page="recipes" data-tooltip="Recetas"><span class="nav-icon" aria-hidden="true">◈</span> Recetas</button>
-          <button class="nav-link" type="button" data-page="labels" data-tooltip="Etiquetas"><span class="nav-icon" aria-hidden="true">▦</span> Etiquetas</button>
-          <button class="nav-link" id="customers-nav-link" type="button" data-page="customers" data-tooltip="Clientes"><span class="nav-icon" aria-hidden="true">♙</span> Clientes</button>
-          <button class="nav-link" type="button" data-page="accounts" data-tooltip="Cuenta corriente"><span class="nav-icon" aria-hidden="true">◷</span> Cuenta corriente</button>
-          <button class="nav-link" id="mobile-connect-nav-link" type="button" data-page="mobileConnect" data-tooltip="Conexión Móvil"><span class="nav-icon" aria-hidden="true">📱</span> Conexión Móvil</button>
-          <button class="nav-link" type="button" data-page="branches" data-tooltip="Sucursales"><span class="nav-icon" aria-hidden="true">⌂</span> Sucursales</button>
-          <button class="nav-link" id="receipt-nav-link" type="button" data-page="receiptSettings" data-tooltip="Comprobantes"><span class="nav-icon" aria-hidden="true">⚙</span> Comprobantes</button>
+          <button class="nav-link is-active" type="button" data-page="dashboard" data-tooltip="Resumen" title="Resumen"><span class="nav-icon" aria-hidden="true">◫</span> Resumen</button>
+          <button class="nav-link" type="button" data-page="dailySales" data-tooltip="Registro diario" title="Registro diario"><span class="nav-icon" aria-hidden="true">▤</span> Registro diario</button>
+          <button class="nav-link" type="button" data-page="customers" id="customers-nav-link" data-tooltip="Clientes" title="Clientes"><span class="nav-icon" aria-hidden="true">♙</span> Clientes</button>
+          <button class="nav-link" type="button" data-page="sales" data-tooltip="Facturación" title="Facturación"><span class="nav-icon" aria-hidden="true">▣</span> Facturación</button>
+          <button class="nav-link" type="button" data-page="cashRegister" data-tooltip="Caja" title="Caja"><span class="nav-icon" aria-hidden="true">▰</span> Caja</button>
+          <button class="nav-link" type="button" data-page="salesOrders" data-tooltip="Pedidos" title="Pedidos"><span class="nav-icon" aria-hidden="true">↗</span> Pedidos</button>
+          <button class="nav-link" type="button" data-page="quotes" data-tooltip="Presupuestos" title="Presupuestos"><span class="nav-icon" aria-hidden="true">▧</span> Presupuestos</button>
+          <button class="nav-link" type="button" data-page="purchases" data-tooltip="Compras" title="Compras"><span class="nav-icon" aria-hidden="true">↙</span> Compras</button>
+          <div class="nav-section-label stock-nav-label">STOCK</div>
+          <button class="nav-link" type="button" data-page="products" data-tooltip="Productos y stock" title="Productos y stock"><span class="nav-icon" aria-hidden="true">▦</span> Productos y stock</button>
+          <button class="nav-link" type="button" data-page="recipes" data-tooltip="Combinaciones" title="Combinaciones"><span class="nav-icon" aria-hidden="true">◈</span> Combinaciones</button>
+          <button class="nav-link" type="button" data-page="labels" data-tooltip="Etiquetas" title="Etiquetas"><span class="nav-icon" aria-hidden="true">▧</span> Etiquetas</button>
+          <div class="nav-section-label stock-nav-label">OTROS</div>
+          <button class="nav-link" type="button" data-page="accounts" data-tooltip="Cuenta corriente" title="Cuenta corriente"><span class="nav-icon" aria-hidden="true">◷</span> Cuenta corriente</button>
+          <button class="nav-link" id="mobile-connect-nav-link" type="button" data-page="mobileConnect" data-tooltip="Conexión Móvil" title="Conexión Móvil"><span class="nav-icon" aria-hidden="true">▣</span> Conexión Móvil</button>
+          <button class="nav-link" type="button" data-page="branches" data-tooltip="Sucursales" title="Sucursales"><span class="nav-icon" aria-hidden="true">⌂</span> Sucursales</button>
+          <button class="nav-link" id="receipt-nav-link" type="button" data-page="receiptSettings" data-tooltip="Comprobantes" title="Comprobantes"><span class="nav-icon" aria-hidden="true">⚙</span> Comprobantes</button>
         </nav>
         <div class="sidebar-spacer"></div>
         <div class="sidebar-support">
@@ -108,6 +111,7 @@
           <strong>¿Necesitás una mano?</strong>
           <p>Revisá la información de esta versión.</p>
           <a href="#alcance" data-action="show-scope">Conocer el alcance <span aria-hidden="true">↗</span></a>
+        </div>
         </div>
         <div class="sidebar-account">
           <span class="avatar" id="sidebar-avatar">GC</span>
